@@ -72,6 +72,9 @@ int main(int argc, char *argv[])
     int gui = 0, positional = 0;
 
     /* Argumentos: [carpeta] [max_clientes] y, en cualquier lugar, --gui */
+    /* Desde la terminal podes elegir la carpeta de canciones y el maximo de clientes */
+    /* ej: ./bin/server songs 3 */
+
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--gui") == 0)
             gui = 1;
@@ -85,7 +88,7 @@ int main(int argc, char *argv[])
         fprintf(stderr, "El maximo de clientes tiene que estar entre 1 y %d\n", MAX_SESSIONS);
         exit(1);
     }
-    log_set_gui_mode(gui);
+    log_set_gui_mode(gui);      /* GUI */
 
     /* Los hijos que terminan no quedan zombies */
     signal(SIGCHLD, SIG_IGN);
@@ -98,13 +101,17 @@ int main(int argc, char *argv[])
         exit(1);
     }
     main_pid = getpid();
-    signal(SIGINT, on_exit_signal);
-    signal(SIGTERM, on_exit_signal);
+    signal(SIGINT, on_exit_signal);     /* Ctrl+C para que si lo cerras, se borre la memoria compartida */
+    signal(SIGTERM, on_exit_signal);    /* Lo mismo */
 
     /* SIGUSR1 sin SA_RESTART: asi interrumpe al select() y la tabla se muestra enseguida */
+    /* Mas que nada para cuando se usa la terminal y queres ver la tabla.*/
+    /* Tambien se podria realizar por tiempo */
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = on_sigusr1;
     sigaction(SIGUSR1, &sa, NULL);
+
+    /* Socket */
 
     if ((sockfd = socket(AF_INET, SOCK_STREAM, 0)) == -1) {
         perror("socket");
@@ -149,6 +156,7 @@ int main(int argc, char *argv[])
         timeout.tv_sec  = 1;
         timeout.tv_usec = 0;
 
+        /* Detecto de clientes para evitar bloqueos con el accept y se pueda actualizar la tabla*/
         int ready = select(sockfd + 1, &readfds, NULL, NULL, &timeout);
 
         if (show_table) {                   /* Llego un SIGUSR1 */
