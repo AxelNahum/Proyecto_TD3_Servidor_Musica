@@ -56,7 +56,7 @@ static int   paused   = 0;          /* 1 si esta en pausa */
 static char  song_path[LINE_SIZE];  /* Ruta de la cancion (para volver a abrirla en SEEK) */
 static char  song_name[NAME_SIZE];  /* Nombre de la cancion */
 static long long song_size = 0;     /* Tamanio en bytes */
-static int   song_kbps = 0;         /* Bitrate (0 = no se pudo leer) */
+static double song_kbps = 0;        /* Bitrate promedio (0 = no se pudo leer) */
 
 /* Sala en la que esta el cliente, y la ultima version de la sala que ya se
  * le mando (para darse cuenta cuando otro integrante cambia algo) */
@@ -286,7 +286,7 @@ static int cmd_get(int fd, const char *name)
         return send_line(fd, "ERR no existe la cancion %s", name);
     }
     table_play(table_row, song_name, song_duration(), 0);
-    server_log("[%s] GET %s -> %lld bytes, %d kbps", client_str, name, song_size, song_kbps);
+    server_log("[%s] GET %s -> %lld bytes, %.1f kbps", client_str, name, song_size, song_kbps);
     return send_line(fd, "START %lld %d 0 %s", song_size, (int)song_duration(), song_name);
 }
 
