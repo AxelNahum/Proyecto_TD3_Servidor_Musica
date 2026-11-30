@@ -41,6 +41,8 @@ clean:
 #   make deps-client    lo que necesita la maquina cliente
 #
 # libmpg123-dev: decodificar y reproducir MP3 (solo el cliente)
+# mpg123: trae los modulos de salida de audio de libout123 (alsa, pulse...);
+#         sin ellos el cliente dice "Found no driver ... working with device"
 # python3-venv, python3-pip: entorno de Python para las ventanas
 # libxcb-cursor0: Qt 6.5 o mas nuevo la necesita para abrir ventanas (sin
 #                 ella, la ventana se cierra al arrancar)
@@ -53,7 +55,7 @@ deps-server:
 
 deps-client:
 	sudo apt update
-	sudo apt install -y $(DEPS_COMMON) libmpg123-dev
+	sudo apt install -y $(DEPS_COMMON) libmpg123-dev mpg123
 
 # ---------------------------------------------------------------------------
 # Interfaces graficas (Python + PySide6)
