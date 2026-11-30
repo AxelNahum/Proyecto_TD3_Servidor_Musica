@@ -46,12 +46,13 @@ clean:
 # python3-venv, python3-pip: entorno de Python para las ventanas
 # libxcb-cursor0: Qt 6.5 o mas nuevo la necesita para abrir ventanas (sin
 #                 ella, la ventana se cierra al arrancar)
+# ffmpeg: genera las canciones de prueba con "make tones" (solo el servidor)
 # ---------------------------------------------------------------------------
 DEPS_COMMON = build-essential python3-venv python3-pip libxcb-cursor0
 
 deps-server:
 	sudo apt update
-	sudo apt install -y $(DEPS_COMMON)
+	sudo apt install -y $(DEPS_COMMON) ffmpeg
 
 deps-client:
 	sudo apt update
