@@ -31,7 +31,7 @@ import sys
 import time
 from pathlib import Path
 
-from PySide6.QtCore import QPointF, QProcess, QRectF, QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QPointF, QProcess, QRectF, QSettings, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap, QPolygonF
 from PySide6.QtWidgets import (
     QApplication, QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget,
@@ -101,9 +101,15 @@ class SeekSlider(QSlider):
     Truco: al hacer clic fuera del circulo, primero se mueve el circulo hasta
     donde se hizo clic y despues se deja que Qt maneje el clic normal. Para
     Qt es como si se hubiera agarrado el circulo, asi que se puede seguir
-    arrastrando y al soltar avisa con sliderReleased (que manda el SEEK)."""
+    arrastrando y al soltar avisa con sliderReleased (que manda el SEEK).
+
+    Si Qt no lo toma como si se hubiera agarrado el circulo, igual se avisa
+    con seek_clicked, asi el clic siempre manda el SEEK."""
+
+    seek_clicked = Signal(int)
 
     def mousePressEvent(self, event):
+        jumped = False
         if event.button() == Qt.LeftButton and self.maximum() > self.minimum():
             option = QStyleOptionSlider()
             self.initStyleOption(option)
@@ -117,8 +123,14 @@ class SeekSlider(QSlider):
                 x = click.x() - groove.x() - handle.width() // 2
                 self.setValue(QStyle.sliderValueFromPosition(
                     self.minimum(), self.maximum(), min(max(x, 0), span), span))
+                jumped = True
 
         super().mousePressEvent(event)
+
+        # Se movio el circulo pero Qt no lo tomo como agarrado: no va a avisar
+        # al soltar, asi que se pide el SEEK ahora
+        if jumped and not self.isSliderDown():
+            self.seek_clicked.emit(self.value())
 
 
 def format_time(seconds):
@@ -285,6 +297,7 @@ class ClientWindow(QMainWindow):
         self.slider = SeekSlider(Qt.Horizontal)
         self.slider.sliderPressed.connect(self.slider_pressed)
         self.slider.sliderReleased.connect(self.slider_released)
+        self.slider.seek_clicked.connect(self.seek_to)
         self.slider.sliderMoved.connect(lambda v: self.position_label.setText(format_time(v)))
 
         bar = QHBoxLayout()
@@ -500,8 +513,18 @@ class ClientWindow(QMainWindow):
         self.dragging = True
 
     def slider_released(self):
+        self.seek_to(self.slider.value())
+
+    def seek_to(self, second):
+        """Salta a ese segundo. La barra se queda ahi enseguida, sin esperar la
+        respuesta: si no, hasta que llega SEEKED el reloj la llevaria de vuelta
+        a la posicion vieja. Cuando llega SEEKED, el servidor la confirma."""
         self.dragging = False
-        self.send(f"SEEK {self.slider.value()}")
+        self.base_pos = second
+        self.base_time = time.monotonic()
+        self.slider.setValue(int(second))
+        self.position_label.setText(format_time(second))
+        self.send(f"SEEK {second}")
 
     def join_room(self):
         name = self.room_edit.text().strip()
