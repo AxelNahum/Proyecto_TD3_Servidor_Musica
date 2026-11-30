@@ -1,6 +1,6 @@
 /*
  * mp3_info.c
- * Calcula el bitrate PROMEDIO de un MP3 recorriendo todos sus frames.
+ * Indice de un MP3: en que byte empieza cada segundo de audio.
  *
  * Un MP3 es una sucesion de "frames". Cada frame empieza con 4 bytes de
  * encabezado; los primeros 11 bits estan en 1 (sincronismo) y despues vienen
@@ -14,18 +14,26 @@
  * Todos los frames duran lo mismo (1152 muestras en MPEG1, 576 en MPEG2), pero
  * cada uno puede tener otro bitrate y entonces otro tamanio:
  *   - CBR (bitrate constante): todos los frames miden lo mismo.
- *   - VBR (bitrate variable): cada frame usa el bitrate que necesita.
+ *   - VBR (bitrate variable): cada frame usa el bitrate que necesita, asi que
+ *     un segundo de silencio ocupa menos bytes que uno de bateria.
  *
- * Por eso no alcanza con mirar el primer frame: se recorren todos (solo el
- * encabezado de cada uno, saltando el audio) contando su duracion. Con la
- * duracion real y el tamanio del archivo sale el bitrate promedio, que es el
- * que usa el servidor para pasar de segundos a bytes (duracion, SEEK, envio a
- * ritmo y salas). En CBR da lo mismo que el primer frame.
+ * Por eso no hay una cuenta fija para saber en que byte esta un segundo. Se
+ * recorren todos los frames (solo el encabezado de cada uno, saltando el
+ * audio), sumando su duracion, y se anota en que byte empieza cada segundo:
+ *
+ *   segundo:   0      1      2      3    ...
+ *   byte:     45   7268  15523  23104    ...    (offsets[])
+ *
+ * Dentro de un segundo se interpola. Asi la duracion y las posiciones son
+ * exactas en CBR y en VBR. Para una cancion de 4 minutos el indice ocupa unos
+ * 2 KB y se arma en milisegundos.
  *
  * Antes del primer frame puede haber un tag ID3v2 (titulo, artista, ...) que
  * hay que saltear: empieza con "ID3" y su largo esta en los bytes 6 a 9.
  */
 #include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "mp3_info.h"
 
 #define SEARCH_LIMIT 65536  /* Cuantos bytes buscar el primer frame como maximo */
@@ -63,20 +71,32 @@ static int frame_info(const unsigned char *h, int *rate, int *samples)
     return (*samples / 8) * kbps * 1000 / *rate + padding;
 }
 
-double mp3_bitrate_kbps(const char *path)
+/* Agrega un elemento al final de offsets (agranda el arreglo si hace falta) */
+static int add_offset(mp3_index_t *index, int *capacity, long byte)
+{
+    if (index->count == *capacity) {
+        int new_capacity = *capacity ? *capacity * 2 : 256;
+        long *p = realloc(index->offsets, new_capacity * sizeof(long));
+        if (p == NULL)
+            return -1;
+        index->offsets = p;
+        *capacity = new_capacity;
+    }
+    index->offsets[index->count++] = byte;
+    return 0;
+}
+
+void mp3_index_build(const char *path, mp3_index_t *index)
 {
     unsigned char h[10];
-    long pos = 0, file_size, frames = 0;
-    double seconds = 0;
-    int rate, samples, size, found = 0;
+    long pos = 0;
+    double t = 0;           /* Segundo en el que empieza el frame actual */
+    int rate, samples, size, capacity = 0, found = 0, error = 0;
     FILE *f;
 
+    memset(index, 0, sizeof(*index));
     if ((f = fopen(path, "rb")) == NULL)
-        return 0;
-
-    fseek(f, 0, SEEK_END);
-    file_size = ftell(f);
-    fseek(f, 0, SEEK_SET);
+        return;
 
     /* Si tiene tag ID3v2, se saltea (el largo esta en 4 bytes de 7 bits) */
     if (fread(h, 1, 10, f) == 10 && h[0] == 'I' && h[1] == 'D' && h[2] == '3')
@@ -94,19 +114,89 @@ double mp3_bitrate_kbps(const char *path)
         }
     }
 
-    /* Recorre los frames: lee el encabezado, suma su duracion y salta al siguiente.
-     * Termina al llegar al final del archivo o a algo que no es un frame
-     * (por ejemplo, un tag ID3v1 al final). */
-    while (found && fseek(f, pos, SEEK_SET) == 0 && fread(h, 1, 4, f) == 4 &&
+    /* Recorre los frames: lee el encabezado, anota el byte si empieza un
+     * segundo nuevo, suma su duracion y salta al siguiente. Termina al llegar
+     * al final del archivo o a algo que no es un frame (por ejemplo, un tag
+     * ID3v1 al final). */
+    while (found && !error && fseek(f, pos, SEEK_SET) == 0 && fread(h, 1, 4, f) == 4 &&
            (size = frame_info(h, &rate, &samples)) > 0) {
-        frames++;
-        seconds += (double)samples / rate;
+        while (!error && index->count <= t)     /* Empieza el segundo 'count' */
+            error = add_offset(index, &capacity, pos) == -1;
+        t   += (double)samples / rate;
         pos += size;
     }
-
     fclose(f);
 
-    if (frames == 0 || seconds <= 0)
+    if (error || index->count == 0 || t <= 0) {
+        mp3_index_free(index);
+        return;
+    }
+    index->duration = t;
+    index->end      = pos;
+}
+
+void mp3_index_free(mp3_index_t *index)
+{
+    free(index->offsets);
+    memset(index, 0, sizeof(*index));
+}
+
+/* Limites del segundo k: empieza en (offsets[k], k) y termina en el
+ * comienzo del segundo siguiente (o en el final de la cancion) */
+static void second_bounds(const mp3_index_t *index, int k, long *next_byte, double *next_sec)
+{
+    if (k + 1 < index->count) {
+        *next_byte = index->offsets[k + 1];
+        *next_sec  = k + 1;
+    } else {
+        *next_byte = index->end;
+        *next_sec  = index->duration;
+    }
+}
+
+long mp3_byte_of_second(const mp3_index_t *index, double sec)
+{
+    long next_byte;
+    double next_sec;
+
+    if (index->count == 0)
         return 0;
-    return file_size * 8.0 / seconds / 1000;    /* kbps promedio */
+    if (sec <= 0)
+        return index->offsets[0];
+    if (sec >= index->duration)
+        return index->end;
+
+    int k = (int)sec;                   /* Segundo entero y fraccion dentro de el */
+    if (k >= index->count)              /* Ultimos milisegundos, despues del ultimo frame anotado */
+        k = index->count - 1;
+    second_bounds(index, k, &next_byte, &next_sec);
+    double fraction = (sec - k) / (next_sec - k);
+    return index->offsets[k] + (long)(fraction * (next_byte - index->offsets[k]));
+}
+
+double mp3_second_of_byte(const mp3_index_t *index, long byte)
+{
+    long next_byte;
+    double next_sec;
+    int low = 0, high;
+
+    if (index->count == 0 || byte <= index->offsets[0])
+        return 0;
+    if (byte >= index->end)
+        return index->duration;
+
+    /* Busqueda binaria: el ultimo segundo que empieza antes de 'byte' */
+    high = index->count - 1;
+    while (low < high) {
+        int mid = (low + high + 1) / 2;
+        if (index->offsets[mid] <= byte)
+            low = mid;
+        else
+            high = mid - 1;
+    }
+
+    second_bounds(index, low, &next_byte, &next_sec);
+    if (next_byte <= index->offsets[low])
+        return low;
+    return low + (double)(byte - index->offsets[low]) / (next_byte - index->offsets[low]) * (next_sec - low);
 }

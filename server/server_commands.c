@@ -56,7 +56,7 @@ static int   paused   = 0;          /* 1 si esta en pausa */
 static char  song_path[LINE_SIZE];  /* Ruta de la cancion (para volver a abrirla en SEEK) */
 static char  song_name[NAME_SIZE];  /* Nombre de la cancion */
 static long long song_size = 0;     /* Tamanio en bytes */
-static double song_kbps = 0;        /* Bitrate promedio (0 = no se pudo leer) */
+static mp3_index_t song_index;      /* En que byte empieza cada segundo (ver mp3_info.c) */
 
 /* Sala en la que esta el cliente, y la ultima version de la sala que ya se
  * le mando (para darse cuenta cuando otro integrante cambia algo) */
@@ -64,16 +64,10 @@ static int room         = -1;
 static int room_version = -1;
 static int room_seek_id = -1;
 
-/* Bytes por segundo de la cancion (128 kbps = 16000 bytes por segundo) */
-static double bytes_per_second(void)
-{
-    return song_kbps * 1000.0 / 8;
-}
-
-/* Duracion de la cancion en segundos (0 si no se sabe el bitrate) */
+/* Duracion de la cancion en segundos (0 si no se pudo leer el MP3) */
 static double song_duration(void)
 {
-    return song_kbps > 0 ? song_size / bytes_per_second() : 0;
+    return song_index.duration;
 }
 
 /* 1 si el nombre termina en ".mp3" (sin importar mayusculas: ".MP3" tambien) */
@@ -109,7 +103,8 @@ static int open_song(const char *name)
     has_song  = 1;
     paused    = 0;
     song_size = st.st_size;
-    song_kbps = mp3_bitrate_kbps(path);
+    mp3_index_free(&song_index);            /* El indice de la cancion anterior */
+    mp3_index_build(path, &song_index);
     snprintf(song_path, sizeof(song_path), "%s", path);
     snprintf(song_name, sizeof(song_name), "%s", name);
     return 0;
@@ -120,7 +115,7 @@ static int seek_song(double sec)
 {
     if (song == NULL && (song = fopen(song_path, "rb")) == NULL)
         return -1;
-    fseek(song, (long)(sec * bytes_per_second()), SEEK_SET);
+    fseek(song, mp3_byte_of_second(&song_index, sec), SEEK_SET);
     return 0;
 }
 
@@ -132,6 +127,7 @@ static void close_song(void)
     song     = NULL;
     has_song = 0;
     paused   = 0;
+    mp3_index_free(&song_index);
 }
 
 /* Segundo por el que va la reproduccion (de la sala, o propia si esta solo) */
@@ -286,7 +282,8 @@ static int cmd_get(int fd, const char *name)
         return send_line(fd, "ERR no existe la cancion %s", name);
     }
     table_play(table_row, song_name, song_duration(), 0);
-    server_log("[%s] GET %s -> %lld bytes, %.1f kbps", client_str, name, song_size, song_kbps);
+    server_log("[%s] GET %s -> %lld bytes, %d:%02d", client_str, name, song_size,
+               (int)song_duration() / 60, (int)song_duration() % 60);
     return send_line(fd, "START %lld %d 0 %s", song_size, (int)song_duration(), song_name);
 }
 
@@ -328,8 +325,8 @@ static int cmd_seek(int fd, const char *arg)
 
     if (!has_song)
         return send_line(fd, "ERR no hay ninguna cancion sonando");
-    if (song_kbps <= 0)
-        return send_line(fd, "ERR no se puede hacer SEEK en esta cancion (bitrate desconocido)");
+    if (song_duration() <= 0)
+        return send_line(fd, "ERR no se puede hacer SEEK en esta cancion (no se pudo leer el MP3)");
 
     if (arg[0] == '+' || arg[0] == '-')
         target = playback_position() + seconds;     /* Relativo */
@@ -483,10 +480,10 @@ static int can_send_more(void)
 {
     if (song == NULL || paused)
         return 0;
-    if (song_kbps <= 0)
-        return 1;                       /* Sin bitrate no se puede medir: se manda */
+    if (song_duration() <= 0)
+        return 1;                       /* Sin indice no se puede medir: se manda */
 
-    double sent_sec = ftell(song) / bytes_per_second();
+    double sent_sec = mp3_second_of_byte(&song_index, ftell(song));
     return sent_sec < playback_position() + AHEAD_SEC;
 }
 
@@ -570,6 +567,7 @@ void handle_client(int fd, const char *dir, const char *client, int row)
 
     if (song != NULL)
         fclose(song);
+    mp3_index_free(&song_index);
     table_remove(table_row);        /* Se borra su fila (y sale de su sala) */
     server_log("[%s] Desconectado (quedan %d clientes)", client_str, table_count());
 }
