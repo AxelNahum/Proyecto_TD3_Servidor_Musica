@@ -25,6 +25,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <ctype.h>
 #include <errno.h>
 #include <dirent.h>
@@ -37,9 +38,9 @@
 #include "server_log.h"
 
 #define MAX_SONGS   256     /* Canciones que se listan como maximo */
-#define NAME_SIZE   256
+#define NAME_SIZE   256     /* Largo maximo de un nombre de cancion */
 #define AHEAD_SEC   5.0     /* Segundos que se manda por delante de lo que suena */
-#define CHECK_USEC  100000  /* Cada cuanto se revisa (100 ms) */
+#define CHECK_USEC  100000  /* Cada cuanto se revisa (100 ms) (select) */
 
 static const char *songs_dir;
 static const char *client_str;      /* "IP:puerto" del cliente, para los mensajes */
@@ -75,6 +76,13 @@ static double song_duration(void)
     return song_kbps > 0 ? song_size / bytes_per_second() : 0;
 }
 
+/* 1 si el nombre termina en ".mp3" (sin importar mayusculas: ".MP3" tambien) */
+static int is_mp3(const char *name)
+{
+    size_t len = strlen(name);
+    return len > 4 && strcasecmp(name + len - 4, ".mp3") == 0;
+}
+
 /* Abre la cancion 'name' de la carpeta. Devuelve 0 si se pudo, -1 si no.
  * Si no se puede, lo que sonaba sigue igual. */
 static int open_song(const char *name)
@@ -82,6 +90,10 @@ static int open_song(const char *name)
     char path[LINE_SIZE];
     struct stat st;
     FILE *f;
+
+    /* Solo se reproducen archivos MP3 */
+    if (!is_mp3(name))
+        return -1;
 
     /* No se permite salir de la carpeta (por ejemplo "GET ../../etc/passwd") */
     if (name[0] == '\0' || name[0] == '.' || strchr(name, '/') != NULL)
@@ -233,6 +245,8 @@ static int cmd_list(int fd)
 
     while ((ent = readdir(dir)) != NULL && n < MAX_SONGS) {
         if (ent->d_name[0] == '.')              /* Ocultos, "." y ".." */
+            continue;
+        if (!is_mp3(ent->d_name))               /* Solo canciones MP3 */
             continue;
         snprintf(path, sizeof(path), "%s/%s", songs_dir, ent->d_name);
         if (stat(path, &st) == -1 || !S_ISREG(st.st_mode))
@@ -509,10 +523,11 @@ void handle_client(int fd, const char *dir, const char *client, int row)
     table_row  = row;
 
     while (1) {
-        want_write = can_send_more();
+        want_write = can_send_more();           /* Hay que mandar audio ahora? */
 
         FD_ZERO(&readfds);
         FD_ZERO(&writefds);
+
         FD_SET(fd, &readfds);                   /* Siempre: ver si llega un comando */
         if (want_write)
             FD_SET(fd, &writefds);              /* Solo si hay que mandar audio */
@@ -533,6 +548,8 @@ void handle_client(int fd, const char *dir, const char *client, int row)
             perror("select");
             break;
         }
+
+        /* A partir de que select detecto que se puede leer o se puede escribir, avanza*/
 
         if (FD_ISSET(fd, &readfds)) {
             if (read_line(fd, line, sizeof(line)) <= 0)
