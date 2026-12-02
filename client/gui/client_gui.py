@@ -159,6 +159,7 @@ class ClientWindow(QMainWindow):
         self.base_pos = 0.0         # Posicion (s) en el momento base_time
         self.base_time = 0.0        # time.monotonic() desde el que corre base_pos
         self.paused = False
+        self.finished = False       # La cancion termino de sonar (queda puesta, al final)
         self.dragging = False       # El usuario esta arrastrando la barra
         self.room = None            # Sala en la que esta (None = escuchando solo)
 
@@ -434,6 +435,7 @@ class ClientWindow(QMainWindow):
         self.base_pos = start
         self.base_time = time.monotonic()
         self.paused = False
+        self.finished = False
 
         has_song = name is not None
         self.song_label.setText(name if has_song else "Nada sonando")
@@ -494,6 +496,12 @@ class ClientWindow(QMainWindow):
                 self.add_log("Elegí una canción de la lista")
                 return
             self.play(item.text())
+        elif self.finished:
+            # Termino: se vuelve a poner desde el principio
+            if self.duration > 0:
+                self.send("SEEK 0")
+            else:
+                self.play(self.song)
         elif self.paused:
             self.send("RESUME")
         else:
@@ -632,6 +640,7 @@ class ClientWindow(QMainWindow):
             self.base_pos = int(rest)
             self.base_time = time.monotonic()
             self.paused = False
+            self.finished = False
             self.update_play_button()
             self.add_log(f"Saltando a {format_time(int(rest))}")
 
@@ -652,7 +661,14 @@ class ClientWindow(QMainWindow):
             self.add_log("Canción detenida")
 
         elif event == "FINISHED":
-            self.set_song(None)
+            # Termino de sonar: la cancion queda puesta con la barra al final
+            # (igual que en el servidor). Con play o la barra se vuelve a escuchar.
+            self.finished = True
+            self.paused = True                  # El reloj de la barra queda quieto
+            if self.duration > 0:
+                self.base_pos = self.duration
+            self.update_position()
+            self.update_play_button()
             self.add_log("Fin de la canción")
 
         elif event == "JOINED":
