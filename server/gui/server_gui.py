@@ -90,7 +90,7 @@ class ServerWindow(QMainWindow):
 
         # Preferencias que se guardan entre usos (~/.config/TD3/ServidorMusica.conf)
         self.settings = QSettings("TD3", "ServidorMusica")
-        self.dark = self.settings.value("dark_mode", True, type=bool)
+        self.dark = True            # La ventana usa siempre el modo oscuro
 
         self.process = None         # El servidor en C, cuando esta corriendo
         self.pending = ""           # Pedazo de linea que todavia no termino de llegar
@@ -121,22 +121,18 @@ class ServerWindow(QMainWindow):
         self.setCentralWidget(central)
 
     def build_header(self):
-        """Titulo, indicador de estado y boton de modo oscuro / claro."""
+        """Titulo e indicador de estado."""
         title = QLabel("♪  Servidor de Música en Red")
         title.setObjectName("title")
 
         self.pill = QLabel()
         self.pill.setObjectName("pill")
 
-        self.theme_button = QPushButton()
-        self.theme_button.clicked.connect(self.toggle_theme)
-
         header = QHBoxLayout()
         header.addWidget(title)
         header.addSpacing(12)
         header.addWidget(self.pill)
         header.addStretch()
-        header.addWidget(self.theme_button)
         return header
 
     def build_cards(self):
@@ -279,13 +275,7 @@ class ServerWindow(QMainWindow):
 
     def apply_theme(self):
         self.setStyleSheet(theme.stylesheet(self.dark))
-        self.theme_button.setText("Modo claro 🔆" if self.dark else "Modo oscuro 🌙")
-        self.update_table()                 # Los colores de los estados cambian con el modo
-
-    def toggle_theme(self):
-        self.dark = not self.dark
-        self.settings.setValue("dark_mode", self.dark)
-        self.apply_theme()
+        self.update_table()                 # Colores de los estados en la tabla
 
     def set_pill(self, state, text):
         """Cambia el indicador de estado: state = stopped, waiting u online."""

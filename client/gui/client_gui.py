@@ -148,7 +148,7 @@ class ClientWindow(QMainWindow):
 
         # Preferencias que se guardan entre usos (~/.config/TD3/ReproductorMusica.conf)
         self.settings = QSettings("TD3", "ReproductorMusica")
-        self.dark = self.settings.value("dark_mode", True, type=bool)
+        self.dark = True            # La ventana usa siempre el modo oscuro
 
         self.process = None         # El cliente en C, cuando esta conectado
         self.pending = ""           # Pedazo de linea que todavia no termino de llegar
@@ -211,15 +211,11 @@ class ClientWindow(QMainWindow):
         self.pill = QLabel()
         self.pill.setObjectName("pill")
 
-        self.theme_button = QPushButton()
-        self.theme_button.clicked.connect(self.toggle_theme)
-
         header = QHBoxLayout()
         header.addWidget(title)
         header.addSpacing(12)
         header.addWidget(self.pill)
         header.addStretch()
-        header.addWidget(self.theme_button)
         return header
 
     def build_connection(self):
@@ -391,7 +387,6 @@ class ClientWindow(QMainWindow):
 
     def apply_theme(self):
         self.setStyleSheet(theme.stylesheet(self.dark))
-        self.theme_button.setText("Modo claro 🔆" if self.dark else "Modo oscuro 🌙")
 
         # Iconos de los botones, con el color del texto de este modo
         colors = theme.DARK if self.dark else theme.LIGHT
@@ -400,11 +395,6 @@ class ClientWindow(QMainWindow):
         self.forward_button.setIcon(draw_icon("forward", text, disabled_color=dim))
         self.stop_button.setIcon(draw_icon("stop", text, 12, disabled_color=dim))
         self.update_play_button()
-
-    def toggle_theme(self):
-        self.dark = not self.dark
-        self.settings.setValue("dark_mode", self.dark)
-        self.apply_theme()
 
     def set_pill(self, state, text):
         """Cambia el indicador de estado: state = stopped, waiting u online."""
